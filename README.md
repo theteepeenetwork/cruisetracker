@@ -22,8 +22,11 @@ Without Docker: Node 22.13 or newer, then `npm start`. There are no packages to 
 2. Tick the sailing dates and cabin types to watch, then **Track this cruise**.
 3. Prices are fetched straight away, then at each check time. **Check prices now** runs one on demand.
 
-Each cell shows every retailer's current price, the change since it last moved, the lowest
-price seen and a small history line. The cheapest retailer is outlined in green.
+Each cell shows every retailer's current price, the change since it last moved and the lowest
+price seen. The cheapest retailer is outlined in green.
+
+**Price graphs** under each cruise open a graph per cabin type for every sailing date, with one
+line per retailer from the first check onwards. Hover or touch a graph to read a day's prices.
 
 ## What the prices mean
 
