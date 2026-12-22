@@ -36,7 +36,23 @@
   .result { border-top:1px solid var(--line); padding:10px 0; }
   .result summary { cursor:pointer; }
   .err { color:var(--up); }
-  svg.spark { display:block; margin-top:3px; }
+  :root { --series-1:#257de0; --series-2:#f47230; --series-3:#00b894; }
+  @media (prefers-color-scheme: dark) { :root { --series-1:#338ced; --series-2:#e76624; --series-3:#00a888; } }
+  details.graphs { margin-top:12px; border-top:1px solid var(--line); padding-top:10px; }
+  details.graphs > summary { cursor:pointer; font-weight:600; }
+  .gdate { margin:14px 0 6px; font-size:.95rem; font-weight:600; }
+  .charts { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
+  .chart { border:1px solid var(--line); border-radius:10px; padding:10px; position:relative; }
+  .chart h4 { margin:0 0 2px; font-size:.9rem; }
+  .legend { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:.82rem; margin-bottom:4px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; }
+  .chart svg { display:block; width:100%; height:auto; touch-action:pan-y; }
+  .chart .grid { stroke:var(--line); stroke-width:1; }
+  .chart text { fill:var(--muted); font-size:11px; }
+  .chart .xh { stroke:var(--muted); stroke-width:1; visibility:hidden; }
+  .chart details { font-size:.82rem; margin-top:4px; }
+  .chart details table { margin-top:4px; } .chart details td, .chart details th { padding:3px 8px; }
+  #tip { position:fixed; z-index:10; pointer-events:none; background:var(--ink); color:var(--bg); padding:6px 9px; border-radius:6px; font-size:.82rem; line-height:1.35; display:none; white-space:nowrap; }
 </style>
 </head>
 <body>
@@ -60,6 +76,7 @@
     <div id="results" aria-live="polite"></div>
   </section>
 </main>
+<div id="tip" role="status"></div>
 <script>
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
@@ -73,14 +90,6 @@ const money = (n, cur) => new Intl.NumberFormat("en-GB", { style: "currency", cu
 const day = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const when = (iso) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 let S = { cruises: [], cabinLabels: {}, sources: {} };
-
-function spark(points) {
-  const v = points.filter((p) => p.price != null).map((p) => p.price);
-  if (v.length < 2) return "";
-  const min = Math.min(...v), max = Math.max(...v), w = 90, h = 22;
-  const xy = v.map((p, i) => `${(i / (v.length - 1) * w).toFixed(1)},${(max === min ? h / 2 : h - 2 - (p - min) / (max - min) * (h - 4)).toFixed(1)}`);
-  return `<svg class="spark" width="${w}" height="${h}" role="img" aria-label="Price history, low ${min}, high ${max}"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${xy.join(" ")}"/></svg>`;
-}
 
 // One retailer's line inside a cell: current price, change since it last moved, lowest seen.
 function sourceLine(label, points, isBest) {
@@ -98,8 +107,98 @@ function sourceLine(label, points, isBest) {
   const lowNote = priced.length > 1 ? (latest.price <= low ? `<span class="down">lowest seen</span>` : `low ${money(low, latest.currency)}`) : "";
   return `<div${isBest ? ' class="best" title="Cheapest of the retailers"' : ""} style="padding:2px 4px">
     <span class="src">${esc(label)}</span> <span class="price">${money(latest.price, latest.currency)}</span>${delta}
-    <div class="src">${lowNote}</div>${spark(points)}</div>`;
+    <div class="src">${lowNote}</div></div>`;
 }
+
+// ---------- price graphs: one per cabin type per sailing, one line per retailer ----------
+const charts = new Map(); // chart id -> data for the hover layer
+const openGraphs = new Set(JSON.parse(localStorage.getItem("openGraphs") || "[]"));
+const seriesColour = (k) => `var(--series-${Object.keys(S.sources).indexOf(k) % 3 + 1})`;
+const shortDay = (ms) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
+function chart(id, title, bySource = {}) {
+  const keys = Object.keys(S.sources).filter((k) => bySource[k]?.some((p) => p.price != null));
+  if (!keys.length) return `<div class="chart"><h4>${esc(title)}</h4><p class="muted">No price recorded yet.</p></div>`;
+  const series = keys.map((k) => ({ k, pts: bySource[k].map((p) => ({ t: Date.parse(p.at), price: p.price, cur: p.currency })) }));
+  const priced = series.flatMap((s) => s.pts.filter((p) => p.price != null));
+  const cur = priced[0].cur;
+  const t0 = Math.min(...priced.map((p) => p.t)), t1 = Math.max(...priced.map((p) => p.t));
+  const lo = Math.min(...priced.map((p) => p.price)), hi = Math.max(...priced.map((p) => p.price));
+  const pad = (hi - lo) * 0.15 || hi * 0.02, y0 = lo - pad, y1 = hi + pad;
+  const W = 320, H = 150, L = 48, R = 8, T = 10, B = 20;
+  const x = (t) => (t1 === t0 ? W / 2 : L + (t - t0) / (t1 - t0) * (W - L - R));
+  const y = (v) => T + (y1 - v) / (y1 - y0) * (H - T - B);
+  const ticks = hi === lo ? [lo] : [lo, (lo + hi) / 2, hi];
+  const grid = ticks.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${money(v, cur)}</text>`).join("");
+  const lines = series.map(({ k, pts }) => {
+    let d = "", pen = false; const dots = [];
+    for (const p of pts) {
+      if (p.price == null) { pen = false; continue; } // a gap where it was not on sale
+      d += pen ? `H${x(p.t).toFixed(1)}V${y(p.price).toFixed(1)}` : `M${x(p.t).toFixed(1)},${y(p.price).toFixed(1)}`; pen = true; dots.push(p);
+    }
+    const show = dots.length <= 6 ? dots : [dots.at(-1)];
+    return `<path d="${d}" fill="none" stroke="${seriesColour(k)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` +
+      show.map((p) => `<circle cx="${x(p.t).toFixed(1)}" cy="${y(p.price).toFixed(1)}" r="${dots.length === 1 ? 4 : 3}" fill="${seriesColour(k)}" stroke="var(--card)" stroke-width="1.5"/>`).join("");
+  }).join("");
+  const legend = series.map(({ k, pts }) => {
+    const last = pts.at(-1);
+    return `<span><i style="background:${seriesColour(k)}"></i>${esc(S.sources[k])} ${last.price == null ? "not on sale now" : `<strong>${money(last.price, last.cur)}</strong>`}</span>`;
+  }).join("");
+  const times = [...new Set(priced.map((p) => p.t))].sort((a, b) => a - b);
+  charts.set(id, { series, times, t0, t1, W, L, R });
+  // The same figures as a table: one row each time any retailer's price changed.
+  let prev = "";
+  const rows = times.map((t) => {
+    const vals = series.map((s) => s.pts.find((p) => p.t === t)?.price ?? null), sig = vals.join("|");
+    if (sig === prev) return ""; prev = sig;
+    return `<tr><th scope="row">${when(new Date(t).toISOString())}</th>${vals.map((v) => `<td>${v == null ? "–" : money(v, cur)}</td>`).join("")}</tr>`;
+  }).join("");
+  const summary = series.map(({ k, pts }) => { const v = pts.filter((p) => p.price != null).map((p) => p.price); return `${S.sources[k]} between ${money(Math.min(...v), cur)} and ${money(Math.max(...v), cur)}`; }).join("; ");
+  return `<div class="chart"><h4>${esc(title)}</h4><div class="legend">${legend}</div>
+    <svg viewBox="0 0 ${W} ${H}" data-chart="${id}" role="img" aria-label="${esc(title)} price over time. ${esc(summary)}.">
+      ${grid}<line class="xh" y1="${T - 4}" y2="${H - B}"/>${lines}
+      <text x="${L}" y="${H - 5}">${shortDay(t0)}</text>${t1 - t0 > 864e5 ? `<text x="${W - R}" y="${H - 5}" text-anchor="end">${shortDay(t1)}</text>` : ""}
+    </svg>
+    ${times.length === 1 ? `<div class="src">One check so far. The line grows with each check.</div>` : ""}
+    <details><summary>Show as a table</summary><div class="scroll"><table><thead><tr><th scope="col">When it changed</th>${series.map((s) => `<th scope="col">${esc(S.sources[s.k])}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div></details>
+  </div>`;
+}
+
+function graphs(c) {
+  const body = c.sailings.map((s) => `<div class="gdate">${day(s.date)}</div><div class="charts">${
+    c.cabins.map((k) => chart(`${s.id}-${k}`, S.cabinLabels[k], s.history[k])).join("")}</div>`).join("");
+  return `<details class="graphs" data-graphs="${c.id}" ${openGraphs.has(c.id) ? "open" : ""}><summary>Price graphs</summary>${body}</details>`;
+}
+
+document.addEventListener("toggle", (e) => {
+  const id = Number(e.target.dataset?.graphs);
+  if (!id) return;
+  e.target.open ? openGraphs.add(id) : openGraphs.delete(id);
+  localStorage.setItem("openGraphs", JSON.stringify([...openGraphs]));
+}, true);
+
+// Hover or touch a graph: a hairline snaps to the nearest check and the tip lists every retailer's price then.
+const tip = document.getElementById("tip");
+function hover(e) {
+  const svg = e.target.closest?.("svg[data-chart]"), c = svg && charts.get(svg.dataset.chart);
+  document.querySelectorAll(".xh").forEach((l) => (l.style.visibility = "hidden"));
+  if (!c) { tip.style.display = "none"; return; }
+  const box = svg.getBoundingClientRect(), vx = (e.clientX - box.left) / box.width * c.W;
+  const xOf = (t) => (c.t1 === c.t0 ? c.W / 2 : c.L + (t - c.t0) / (c.t1 - c.t0) * (c.W - c.L - c.R));
+  const t = c.times.reduce((a, b) => (Math.abs(xOf(b) - vx) < Math.abs(xOf(a) - vx) ? b : a));
+  const line = svg.querySelector(".xh");
+  line.setAttribute("x1", xOf(t)); line.setAttribute("x2", xOf(t)); line.style.visibility = "visible";
+  tip.innerHTML = `${when(new Date(t).toISOString())}<br>` + c.series.map((s) => {
+    const p = s.pts.find((q) => q.t === t);
+    return `${esc(S.sources[s.k])}: <strong>${p?.price == null ? "–" : money(p.price, p.cur)}</strong>`;
+  }).join("<br>");
+  tip.style.display = "block";
+  const w = tip.offsetWidth;
+  tip.style.left = Math.max(4, Math.min(e.clientX + 12, innerWidth - w - 4)) + "px";
+  tip.style.top = Math.max(4, e.clientY - tip.offsetHeight - 10) + "px";
+}
+document.addEventListener("pointermove", hover);
+document.addEventListener("pointerdown", hover);
 
 function cell(bySource = {}) {
   const keys = Object.keys(S.sources).filter((k) => bySource[k]?.length);
@@ -110,6 +209,7 @@ function cell(bySource = {}) {
 }
 
 function render() {
+  charts.clear();
   const lc = S.lastCheck;
   $("#status").innerHTML = (S.checking ? "Checking prices now… " : "") +
     (lc ? `Last checked ${when(lc.started_at)}${lc.ok ? "" : ` <span class="err">(${esc(lc.message)})</span>`}. ` : "No check has run yet. ") +
@@ -125,6 +225,7 @@ function render() {
         <thead><tr><th scope="col">Sailing</th>${c.cabins.map((k) => `<th scope="col">${esc(S.cabinLabels[k])}</th>`).join("")}</tr></thead>
         <tbody>${c.sailings.map((s) => `<tr><th scope="row">${day(s.date)}</th>${c.cabins.map((k) => `<td>${cell(s.history[k])}</td>`).join("")}</tr>`).join("")}</tbody>
       </table></div>
+      ${graphs(c)}
     </article>`).join("") : `<div class="card muted">Nothing tracked yet. Search below to add your first cruise.</div>`;
 }
 
