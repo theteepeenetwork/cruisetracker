@@ -1,0 +1,9 @@
+{
+  "name": "cruise-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tracks Celebrity Cruises prices for chosen sailings and cabin types, twice a day.",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=22.13" }
+}

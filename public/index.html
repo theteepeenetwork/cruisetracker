@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cruise price tracker</title>
+<style>
+  :root { --bg:#f4f6f8; --card:#fff; --ink:#16212c; --muted:#5d6b79; --line:#dde3e9; --accent:#0b4f8a; --down:#0a7a3d; --up:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#10161c; --card:#1a232c; --ink:#e8eef4; --muted:#9aa8b6; --line:#2c3945; --accent:#6db3ef; --down:#5bd08c; --up:#ff8a80; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:1100px; margin:0 auto; padding:20px 16px 60px; }
+  h1 { font-size:1.5rem; margin:0; } h2 { font-size:1.15rem; margin:0; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; margin-bottom:16px; }
+  .muted { color:var(--muted); font-size:.9rem; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  button { font:inherit; padding:8px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
+  @media (prefers-color-scheme: dark) { button { color:#0b1520; } }
+  button.quiet { background:transparent; color:var(--accent); }
+  button.danger { background:transparent; color:var(--up); border-color:var(--up); }
+  button:disabled { opacity:.5; cursor:default; }
+  input[type=text], input[type=date] { font:inherit; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:end; }
+  label.f { display:flex; flex-direction:column; gap:4px; font-size:.85rem; color:var(--muted); }
+  .scroll { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; margin-top:10px; }
+  th, td { text-align:left; padding:8px 10px; border-top:1px solid var(--line); vertical-align:top; white-space:nowrap; }
+  th { font-size:.85rem; color:var(--muted); font-weight:600; }
+  .price { font-weight:700; font-size:1.05rem; }
+  .down { color:var(--down); } .up { color:var(--up); }
+  .best { outline:2px solid var(--down); outline-offset:-2px; border-radius:6px; }
+  .src { font-size:.8rem; color:var(--muted); }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+  .chips label { border:1px solid var(--line); border-radius:999px; padding:5px 12px; cursor:pointer; font-size:.92rem; }
+  .chips label:has(input:checked) { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 15%, transparent); }
+  .result { border-top:1px solid var(--line); padding:10px 0; }
+  .result summary { cursor:pointer; }
+  .err { color:var(--up); }
+  svg.spark { display:block; margin-top:3px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>Cruise price tracker</h1><div class="muted" id="status" aria-live="polite"></div></div>
+    <button id="checkNow">Check prices now</button>
+  </header>
+
+  <section id="tracked"></section>
+
+  <section class="card">
+    <h2>Add a cruise</h2>
+    <p class="muted">Search Celebrity's sailings, then tick the dates and cabin types you want watched. Each one is priced at every retailer.</p>
+    <form id="search" class="row">
+      <label class="f">Ship, place or itinerary<input type="text" name="q" placeholder="e.g. Apex, Norwegian Fjords, Southampton" size="34"></label>
+      <label class="f">Sailing from<input type="date" name="from"></label>
+      <label class="f">Sailing to<input type="date" name="to"></label>
+      <button>Search</button>
+    </form>
+    <div id="results" aria-live="polite"></div>
+  </section>
+</main>
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const api = async (path, opts) => {
+  const r = await fetch(path, opts);
+  const body = await r.json();
+  if (!r.ok) throw new Error(body.error || "Something went wrong");
+  return body;
+};
+const money = (n, cur) => new Intl.NumberFormat("en-GB", { style: "currency", currency: cur || "GBP", maximumFractionDigits: 0 }).format(n);
+const day = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+const when = (iso) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+let S = { cruises: [], cabinLabels: {}, sources: {} };
+
+function spark(points) {
+  const v = points.filter((p) => p.price != null).map((p) => p.price);
+  if (v.length < 2) return "";
+  const min = Math.min(...v), max = Math.max(...v), w = 90, h = 22;
+  const xy = v.map((p, i) => `${(i / (v.length - 1) * w).toFixed(1)},${(max === min ? h / 2 : h - 2 - (p - min) / (max - min) * (h - 4)).toFixed(1)}`);
+  return `<svg class="spark" width="${w}" height="${h}" role="img" aria-label="Price history, low ${min}, high ${max}"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${xy.join(" ")}"/></svg>`;
+}
+
+// One retailer's line inside a cell: current price, change since it last moved, lowest seen.
+function sourceLine(label, points, isBest) {
+  const priced = points.filter((p) => p.price != null);
+  const latest = points.at(-1);
+  if (!latest) return "";
+  if (latest.price == null) return `<div><span class="src">${esc(label)}</span> <span class="muted">${priced.length ? "not on sale now" : "no cruise-only price"}</span></div>`;
+  const prev = [...priced].reverse().find((p) => p.price !== latest.price && p.at < latest.at);
+  const low = Math.min(...priced.map((p) => p.price));
+  let delta = "";
+  if (prev) {
+    const d = latest.price - prev.price;
+    delta = ` <span class="${d < 0 ? "down" : "up"}">${d < 0 ? "▼" : "▲"} ${money(Math.abs(d), latest.currency)}</span>`;
+  }
+  const lowNote = priced.length > 1 ? (latest.price <= low ? `<span class="down">lowest seen</span>` : `low ${money(low, latest.currency)}`) : "";
+  return `<div${isBest ? ' class="best" title="Cheapest of the retailers"' : ""} style="padding:2px 4px">
+    <span class="src">${esc(label)}</span> <span class="price">${money(latest.price, latest.currency)}</span>${delta}
+    <div class="src">${lowNote}</div>${spark(points)}</div>`;
+}
+
+function cell(bySource = {}) {
+  const keys = Object.keys(S.sources).filter((k) => bySource[k]?.length);
+  if (!keys.length) return `<span class="muted">waiting for first check</span>`;
+  const latest = keys.map((k) => bySource[k].at(-1).price).filter((p) => p != null);
+  const best = latest.length > 1 ? Math.min(...latest) : null;
+  return keys.map((k) => sourceLine(S.sources[k], bySource[k], best != null && bySource[k].at(-1).price === best)).join("");
+}
+
+function render() {
+  const lc = S.lastCheck;
+  $("#status").innerHTML = (S.checking ? "Checking prices now… " : "") +
+    (lc ? `Last checked ${when(lc.started_at)}${lc.ok ? "" : ` <span class="err">(${esc(lc.message)})</span>`}. ` : "No check has run yet. ") +
+    `Checks run every day at ${S.checkTimes.join(" and ")}. Prices are the lowest per person, two sharing.`;
+  $("#tracked").innerHTML = S.cruises.length ? S.cruises.map((c) => `
+    <article class="card">
+      <div class="row" style="justify-content:space-between">
+        <div><h2>${esc(c.name)}</h2><div class="muted">${esc(c.ship)} · ${c.nights} nights · from ${esc(c.port)}</div></div>
+        <div class="row"><button class="quiet" data-edit="${esc(c.package_code)}">Change dates or cabins</button>
+        <button class="danger" data-del="${c.id}" data-name="${esc(c.name)}">Stop tracking</button></div>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr><th scope="col">Sailing</th>${c.cabins.map((k) => `<th scope="col">${esc(S.cabinLabels[k])}</th>`).join("")}</tr></thead>
+        <tbody>${c.sailings.map((s) => `<tr><th scope="row">${day(s.date)}</th>${c.cabins.map((k) => `<td>${cell(s.history[k])}</td>`).join("")}</tr>`).join("")}</tbody>
+      </table></div>
+    </article>`).join("") : `<div class="card muted">Nothing tracked yet. Search below to add your first cruise.</div>`;
+}
+
+async function refresh() { S = await api("/api/state"); render(); }
+
+function picker(c, tracked) {
+  const dates = new Set(tracked?.sailings.map((s) => s.date));
+  const cabins = new Set(tracked?.cabins);
+  const from = (s) => { const v = Object.values(s.prices); return v.length ? ` · from ${money(Math.min(...v.map((p) => p.amount)), v[0].currency)}` : " · no prices listed"; };
+  return `<form class="pick" data-cruise='${esc(JSON.stringify({ packageCode: c.id, name: c.name, ship: c.ship, shipCode: c.shipCode, nights: c.nights, port: c.port }))}'>
+    <fieldset style="border:0;padding:0;margin:8px 0"><legend class="muted">Sailing dates</legend><div class="chips">
+      ${c.sailings.map((s) => `<label><input type="checkbox" name="date" value="${s.date}" ${dates.has(s.date) ? "checked" : ""}> ${day(s.date)}<span class="muted">${from(s)}</span></label>`).join("")}
+    </div></fieldset>
+    <fieldset style="border:0;padding:0;margin:8px 0"><legend class="muted">Cabin types</legend><div class="chips">
+      ${Object.entries(S.cabinLabels).map(([k, v]) => `<label><input type="checkbox" name="cabin" value="${k}" ${cabins.has(k) ? "checked" : ""}> ${esc(v)}</label>`).join("")}
+    </div></fieldset>
+    <button>${tracked ? "Save changes" : "Track this cruise"}</button> <span class="err" role="alert"></span>
+  </form>`;
+}
+
+function showResults(list, open) {
+  $("#results").innerHTML = list.length ? `<p class="muted">${list.length} cruise${list.length === 1 ? "" : "s"} found.</p>` + list.slice(0, 60).map((c) => {
+    const tracked = S.cruises.find((t) => t.package_code === c.id);
+    // A date-filtered search shows only some dates, and saving replaces the list, so a tracked cruise is edited from its own card.
+    const body = tracked && !open ? `<p class="muted">Already tracked. Use “Change dates or cabins” on its card above.</p>` : picker(c, tracked);
+    return `<details class="result" ${open ? "open" : ""}><summary><strong>${esc(c.name)}</strong> <span class="muted">· ${esc(c.ship)} · ${c.nights} nights · from ${esc(c.port)} · ${c.sailings.length <= 2 ? c.sailings.map((s) => day(s.date)).join(" and ") : c.sailings.length + " dates"}${tracked ? " · tracked" : ""}</span></summary>${body}</details>`;
+  }).join("") + (list.length > 60 ? `<p class="muted">Showing the first 60. Narrow the search to see the rest.</p>` : "")
+  : `<p class="muted">No cruises matched. Try fewer words or wider dates.</p>`;
+}
+
+async function search(params, open) {
+  $("#results").innerHTML = `<p class="muted">Searching Celebrity…</p>`;
+  try { showResults(await api("/api/search?" + new URLSearchParams(params)), open); }
+  catch (e) { $("#results").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+$("#search").addEventListener("submit", (e) => { e.preventDefault(); search(new FormData(e.target)); });
+
+document.addEventListener("submit", async (e) => {
+  const f = e.target.closest("form.pick");
+  if (!f) return;
+  e.preventDefault();
+  const fd = new FormData(f);
+  try {
+    await api("/api/cruises", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...JSON.parse(f.dataset.cruise), dates: fd.getAll("date"), cabins: fd.getAll("cabin") }) });
+    $("#results").innerHTML = `<p class="muted">Saved. Fetching its prices now.</p>`;
+    await refresh(); setTimeout(refresh, 4000); setTimeout(refresh, 12000);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  } catch (err) { $(".err", f).textContent = err.message; }
+});
+
+document.addEventListener("click", async (e) => {
+  const del = e.target.closest("[data-del]"), edit = e.target.closest("[data-edit]");
+  if (del && confirm(`Stop tracking ${del.dataset.name}? Its price history will be deleted.`)) {
+    await api("/api/cruises/" + del.dataset.del, { method: "DELETE" }); refresh();
+  }
+  if (edit) { await search({ id: edit.dataset.edit }, true); $("#results").scrollIntoView({ behavior: "smooth" }); }
+});
+
+$("#checkNow").addEventListener("click", async (e) => {
+  e.target.disabled = true; $("#status").textContent = "Checking prices now…";
+  try { await api("/api/check", { method: "POST" }); } catch {}
+  e.target.disabled = false; refresh();
+});
+
+refresh(); setInterval(refresh, 60000);
+</script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+services:
+  cruise-tracker:
+    build: .
+    container_name: cruise-tracker
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      TZ: Europe/London          # the check times below are in this timezone
+      CHECK_TIMES: "07:00,19:00" # twice a day
+      # NTFY_URL: https://ntfy.sh/your-private-topic   # optional: a phone alert when a price drops
+    volumes:
+      - ./data:/data             # the price history lives here; back this folder up
