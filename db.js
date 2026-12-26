@@ -42,6 +42,28 @@ CREATE TABLE IF NOT EXISTS checks (
 );
 `);
 
+// Added after the first release. Each step is additive and safe to run on every start.
+if (!db.prepare("PRAGMA table_info(sailings)").all().some((c) => c.name === "itin_code"))
+  db.exec("ALTER TABLE sailings ADD COLUMN itin_code TEXT");
+db.exec(`
+CREATE TABLE IF NOT EXISTS lookups (
+  source TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+  PRIMARY KEY (source, key)
+);
+CREATE TABLE IF NOT EXISTS source_status (
+  source TEXT PRIMARY KEY,
+  last_ok_at TEXT, last_error TEXT, last_error_at TEXT,
+  failures INTEGER NOT NULL DEFAULT 0
+);
+`);
+
+// What a retailer has learned about where a sailing lives on its site, kept between checks.
+export const memory = {
+  get: (source, key) => db.prepare("SELECT value FROM lookups WHERE source = ? AND key = ?").get(source, key)?.value ?? null,
+  set: (source, key, value) => db.prepare("INSERT INTO lookups (source, key, value) VALUES (?,?,?) ON CONFLICT(source, key) DO UPDATE SET value = excluded.value").run(source, key, value),
+  delete: (source, key) => db.prepare("DELETE FROM lookups WHERE source = ? AND key = ?").run(source, key),
+};
+
 export function tx(fn) {
   db.exec("BEGIN");
   try { const r = fn(); db.exec("COMMIT"); return r; }

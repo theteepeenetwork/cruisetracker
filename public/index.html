@@ -36,8 +36,12 @@
   .result { border-top:1px solid var(--line); padding:10px 0; }
   .result summary { cursor:pointer; }
   .err { color:var(--up); }
-  :root { --series-1:#257de0; --series-2:#f47230; --series-3:#00b894; }
-  @media (prefers-color-scheme: dark) { :root { --series-1:#338ced; --series-2:#e76624; --series-3:#00a888; } }
+  :root { --series-1:#257de0; --series-2:#f47230; --series-3:#00b894; --series-4:#f2a600; --series-5:#ee7fac; --series-6:#008a17; }
+  @media (prefers-color-scheme: dark) { :root { --series-1:#338ced; --series-2:#e76624; --series-3:#00a888; --series-4:#d28e05; --series-5:#e24d8b; --series-6:#0aac23; } }
+  .rt { display:grid; grid-template-columns:auto auto 1fr; gap:1px 8px; align-items:baseline; }
+  .rt .best { grid-column:1 / -1; display:grid; grid-template-columns:subgrid; align-items:baseline; padding:1px 4px; margin:0 -4px; }
+  .rt .price { font-size:1rem; }
+  .health { margin-top:4px; display:flex; flex-wrap:wrap; gap:2px 14px; }
   details.graphs { margin-top:12px; border-top:1px solid var(--line); padding-top:10px; }
   details.graphs > summary { cursor:pointer; font-weight:600; }
   .gdate { margin:14px 0 6px; font-size:.95rem; font-weight:600; }
@@ -91,29 +95,10 @@ const day = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-GB", { weekd
 const when = (iso) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 let S = { cruises: [], cabinLabels: {}, sources: {} };
 
-// One retailer's line inside a cell: current price, change since it last moved, lowest seen.
-function sourceLine(label, points, isBest) {
-  const priced = points.filter((p) => p.price != null);
-  const latest = points.at(-1);
-  if (!latest) return "";
-  if (latest.price == null) return `<div><span class="src">${esc(label)}</span> <span class="muted">${priced.length ? "not on sale now" : "no cruise-only price"}</span></div>`;
-  const prev = [...priced].reverse().find((p) => p.price !== latest.price && p.at < latest.at);
-  const low = Math.min(...priced.map((p) => p.price));
-  let delta = "";
-  if (prev) {
-    const d = latest.price - prev.price;
-    delta = ` <span class="${d < 0 ? "down" : "up"}">${d < 0 ? "▼" : "▲"} ${money(Math.abs(d), latest.currency)}</span>`;
-  }
-  const lowNote = priced.length > 1 ? (latest.price <= low ? `<span class="down">lowest seen</span>` : `low ${money(low, latest.currency)}`) : "";
-  return `<div${isBest ? ' class="best" title="Cheapest of the retailers"' : ""} style="padding:2px 4px">
-    <span class="src">${esc(label)}</span> <span class="price">${money(latest.price, latest.currency)}</span>${delta}
-    <div class="src">${lowNote}</div></div>`;
-}
-
 // ---------- price graphs: one per cabin type per sailing, one line per retailer ----------
 const charts = new Map(); // chart id -> data for the hover layer
 const openGraphs = new Set(JSON.parse(localStorage.getItem("openGraphs") || "[]"));
-const seriesColour = (k) => `var(--series-${Object.keys(S.sources).indexOf(k) % 3 + 1})`;
+const seriesColour = (k) => `var(--series-${Object.keys(S.sources).indexOf(k) % 6 + 1})`;
 const shortDay = (ms) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
 function chart(id, title, bySource = {}) {
@@ -200,20 +185,40 @@ function hover(e) {
 document.addEventListener("pointermove", hover);
 document.addEventListener("pointerdown", hover);
 
+// One cabin on one sailing: every retailer's current price, cheapest first, one line each.
 function cell(bySource = {}) {
   const keys = Object.keys(S.sources).filter((k) => bySource[k]?.length);
   if (!keys.length) return `<span class="muted">waiting for first check</span>`;
-  const latest = keys.map((k) => bySource[k].at(-1).price).filter((p) => p != null);
-  const best = latest.length > 1 ? Math.min(...latest) : null;
-  return keys.map((k) => sourceLine(S.sources[k], bySource[k], best != null && bySource[k].at(-1).price === best)).join("");
+  const rows = [], none = [];
+  for (const k of keys) {
+    const points = bySource[k], latest = points.at(-1), priced = points.filter((p) => p.price != null);
+    if (latest.price == null) { none.push(S.sources[k] + (priced.length ? " (was on sale)" : "")); continue; }
+    const prev = [...priced].reverse().find((p) => p.price !== latest.price && p.at < latest.at);
+    const d = prev ? latest.price - prev.price : 0;
+    // Only worth saying once the price has actually been higher.
+    const lowest = priced.some((p) => p.price > latest.price) && latest.price <= Math.min(...priced.map((p) => p.price));
+    rows.push({ price: latest.price, html: `<span class="src">${esc(S.sources[k])}</span><span class="price">${money(latest.price, latest.currency)}</span><span class="src">${
+      d ? `<span class="${d < 0 ? "down" : "up"}">${d < 0 ? "▼" : "▲"} ${money(Math.abs(d), latest.currency)}</span> ` : ""}${lowest ? `<span class="down">lowest seen</span>` : ""}</span>` });
+  }
+  rows.sort((x, y) => x.price - y.price);
+  return `<div class="rt">${rows.map((r, i) => (i === 0 && rows.length > 1 ? `<div class="best" title="Cheapest of the retailers">${r.html}</div>` : r.html)).join("")}</div>` +
+    (none.length ? `<div class="src" style="margin-top:3px">No cruise-only price: ${esc(none.join(", "))}</div>` : "");
 }
 
 function render() {
   charts.clear();
   const lc = S.lastCheck;
   $("#status").innerHTML = (S.checking ? "Checking prices now… " : "") +
-    (lc ? `Last checked ${when(lc.started_at)}${lc.ok ? "" : ` <span class="err">(${esc(lc.message)})</span>`}. ` : "No check has run yet. ") +
-    `Checks run every day at ${S.checkTimes.join(" and ")}. Prices are the lowest per person, two sharing.`;
+    (lc ? `Last checked ${when(lc.started_at)}${lc.ok ? "" : ` <span class="err">(with problems, see below)</span>`}. ` : "No check has run yet. ") +
+    `Checks run every day at ${S.checkTimes.join(" and ")}. Prices are the lowest per person, two sharing.` +
+    `<div class="health">${Object.entries(S.sources).map(([k, label]) => {
+      const h = S.sourceStatus?.[k];
+      if (!h) return `<span>${esc(label)}: not checked yet</span>`;
+      return h.failures
+        ? `<span class="err">✕ ${esc(label)}: could not be read at the last ${h.failures === 1 ? "check" : h.failures + " checks"} (${esc(h.last_error)})</span>`
+        : `<span>✓ ${esc(label)}</span>`;
+    }).join("")}</div>` +
+    (lc && !lc.ok ? `<details class="src"><summary>What went wrong at the last check</summary>${esc(lc.message).replaceAll("; ", "<br>")}</details>` : "");
   $("#tracked").innerHTML = S.cruises.length ? S.cruises.map((c) => `
     <article class="card">
       <div class="row" style="justify-content:space-between">

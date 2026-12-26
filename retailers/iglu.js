@@ -56,7 +56,8 @@ export function parsePage(html, nights) {
   return prices;
 }
 
-export async function fetchIglu(cruise, dates) {
+export async function fetchIglu(cruise, sailings) {
+  const dates = sailings.map((s) => s.date);
   const all = await sailingUrls();
   const out = [];
   for (const date of dates) {

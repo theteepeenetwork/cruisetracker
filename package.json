@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "description": "Tracks Celebrity Cruises prices for chosen sailings and cabin types, twice a day.",
-  "scripts": { "start": "node server.js" },
+  "scripts": { "start": "node server.js", "test": "node --test" },
   "engines": { "node": ">=22.13" }
 }
