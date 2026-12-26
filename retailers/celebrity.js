@@ -17,7 +17,7 @@ const QUERY = `query cruiseSearch_Cruises($filters: String, $sort: CruiseSearchS
     results { total cruises {
       id
       masterSailing { itinerary { name totalNights ship { name code } departurePort { name } } }
-      sailings { sailDate stateroomClassPricing { price { value currency { code } } stateroomClass { id } } }
+      sailings { id sailDate stateroomClassPricing { price { value currency { code } } stateroomClass { id } } }
     } }
   }
 }`;
@@ -54,6 +54,7 @@ async function query(filters) {
       ship: it.ship.name, shipCode: it.ship.code, port: it.departurePort?.name ?? "",
       sailings: c.sailings.map((s) => ({
         date: s.sailDate,
+        code: String(s.id || "").split("_")[0] || null, // Celebrity's itinerary code; other retailers address the sailing by it
         prices: Object.fromEntries(s.stateroomClassPricing.filter((p) => p.price)
           .map((p) => [p.stateroomClass.id, { amount: p.price.value, currency: p.price.currency.code }])),
       })).sort((a, b) => a.date.localeCompare(b.date)),

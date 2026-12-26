@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { db, tx } from "./db.js";
-import { CABINS, searchCruises } from "./celebrity.js";
+import { CABINS, searchCruises } from "./retailers/celebrity.js";
 import { SOURCES } from "./sources.js";
 
 const PORT = Number(process.env.PORT || 8787);
@@ -15,43 +15,90 @@ export function runCheck() {
   return running;
 }
 
+// A retailer's price further than this from Celebrity's own price for the same cabin is treated as a
+// misread page, not a bargain: it is left out of the history and named in the check's message.
+const SANE_LOW = 0.5, SANE_HIGH = 2;
+
 async function doCheck() {
   const started = new Date().toISOString();
   const cruises = db.prepare("SELECT * FROM cruises").all();
-  const errors = [], drops = [];
+  const errors = [], drops = [], doubts = [];
+  const health = Object.fromEntries(Object.keys(SOURCES).map((k) => [k, { ran: false, error: null }]));
   let recorded = 0;
-  for (const c of cruises) {
-    const cabins = db.prepare("SELECT cabin FROM cruise_cabins WHERE cruise_id = ?").all(c.id).map((r) => r.cabin);
-    const sailings = db.prepare("SELECT * FROM sailings WHERE cruise_id = ?").all(c.id);
-    if (!cabins.length || !sailings.length) continue;
-    const dates = sailings.map((s) => s.sail_date).sort();
-    for (const [source, src] of Object.entries(SOURCES)) {
-      let live;
-      try { live = await src.fetch(c, dates); }
-      catch (e) { errors.push(`${src.label}, ${c.name}: ${e.message}`); continue; }
-      const byDate = new Map(live.map((s) => [s.date, s]));
-      for (const s of sailings) {
-        const found = byDate.get(s.sail_date);
-        for (const cabin of cabins) {
-          const p = found?.prices?.[cabin];
-          const last = db.prepare(
-            "SELECT price FROM prices WHERE sailing_id = ? AND cabin = ? AND source = ? AND price IS NOT NULL ORDER BY checked_at DESC LIMIT 1"
-          ).get(s.id, cabin, source);
-          db.prepare("INSERT INTO prices (sailing_id, cabin, source, price, currency, checked_at) VALUES (?,?,?,?,?,?)")
-            .run(s.id, cabin, source, p?.amount ?? null, p?.currency ?? null, started);
-          recorded++;
-          if (p && last && p.amount < last.price)
-            drops.push(`${c.name}, ${s.sail_date}, ${CABINS[cabin] || cabin} at ${src.label}: ${last.price} → ${p.amount} ${p.currency}`);
+
+  // Writes one retailer's answer for one cruise. `baseline` is Celebrity's prices at this same check.
+  const record = (source, c, sailings, cabins, live, baseline) => {
+    const byDate = new Map(live.map((s) => [s.date, s]));
+    for (const s of sailings) {
+      const found = byDate.get(s.sail_date);
+      for (const cabin of cabins) {
+        const p = found?.prices?.[cabin];
+        const ref = baseline?.get(s.sail_date)?.prices?.[cabin]?.amount;
+        if (p && ref && (p.amount < ref * SANE_LOW || p.amount > ref * SANE_HIGH)) {
+          doubts.push(`${SOURCES[source].label} showed ${p.amount} for ${c.name} ${s.sail_date} ${CABINS[cabin]} against Celebrity's ${ref}; not recorded`);
+          continue;
         }
+        const last = db.prepare(
+          "SELECT price FROM prices WHERE sailing_id = ? AND cabin = ? AND source = ? AND price IS NOT NULL ORDER BY checked_at DESC LIMIT 1"
+        ).get(s.id, cabin, source);
+        db.prepare("INSERT INTO prices (sailing_id, cabin, source, price, currency, checked_at) VALUES (?,?,?,?,?,?)")
+          .run(s.id, cabin, source, p?.amount ?? null, p?.currency ?? null, started);
+        recorded++;
+        if (p && last && p.amount < last.price)
+          drops.push(`${c.name}, ${s.sail_date}, ${CABINS[cabin] || cabin} at ${SOURCES[source].label}: ${last.price} → ${p.amount} ${p.currency}`);
       }
     }
+  };
+  const fail = (source, c, e) => {
+    health[source].error = e.message;
+    errors.push(`${SOURCES[source].label}, ${c.name}: ${e.message}`);
+  };
+
+  for (const c of cruises) {
+    const cabins = db.prepare("SELECT cabin FROM cruise_cabins WHERE cruise_id = ?").all(c.id).map((r) => r.cabin);
+    let sailings = db.prepare("SELECT * FROM sailings WHERE cruise_id = ?").all(c.id);
+    if (!cabins.length || !sailings.length) continue;
+    const asInput = (rows) => rows.map((s) => ({ date: s.sail_date, code: s.itin_code }));
+
+    // Celebrity first: its answer carries the itinerary codes the other retailers are looked up by.
+    let baseline = null;
+    health.celebrity.ran = true;
+    try {
+      const live = await SOURCES.celebrity.fetch(c, asInput(sailings));
+      baseline = new Map(live.map((s) => [s.date, s]));
+      for (const s of sailings) {
+        const code = baseline.get(s.sail_date)?.code;
+        if (code && code !== s.itin_code) db.prepare("UPDATE sailings SET itin_code = ? WHERE id = ?").run(code, s.id);
+      }
+      sailings = db.prepare("SELECT * FROM sailings WHERE cruise_id = ?").all(c.id);
+      record("celebrity", c, sailings, cabins, live, null);
+    } catch (e) { fail("celebrity", c, e); }
+
+    // The rest at the same time (they are different websites), each at its own unhurried pace.
+    // A sailing whose code is not known yet is left for the next check, not recorded as "no price".
+    const known = sailings.filter((s) => s.itin_code);
+    if (!known.length) continue;
+    await Promise.all(Object.entries(SOURCES).filter(([k]) => k !== "celebrity").map(async ([source, src]) => {
+      health[source].ran = true;
+      try { record(source, c, known, cabins, await src.fetch(c, asInput(known)), baseline); }
+      catch (e) { fail(source, c, e); }
+    }));
   }
-  const message = errors.length ? errors.join("; ") : `${recorded} prices recorded`;
-  db.prepare("INSERT INTO checks (started_at, ok, message) VALUES (?,?,?)").run(started, errors.length ? 0 : 1, message);
+
+  for (const [source, h] of Object.entries(health)) {
+    if (!h.ran) continue;
+    if (h.error) db.prepare(`INSERT INTO source_status (source, last_error, last_error_at, failures) VALUES (?,?,?,1)
+      ON CONFLICT(source) DO UPDATE SET last_error = excluded.last_error, last_error_at = excluded.last_error_at, failures = failures + 1`).run(source, h.error, started);
+    else db.prepare(`INSERT INTO source_status (source, last_ok_at, failures) VALUES (?,?,0)
+      ON CONFLICT(source) DO UPDATE SET last_ok_at = excluded.last_ok_at, failures = 0`).run(source, started);
+  }
+  const problems = [...errors, ...doubts];
+  const message = problems.length ? problems.join("; ") : `${recorded} prices recorded`;
+  db.prepare("INSERT INTO checks (started_at, ok, message) VALUES (?,?,?)").run(started, problems.length ? 0 : 1, message);
   if (drops.length && NTFY_URL) {
     fetch(NTFY_URL, { method: "POST", headers: { Title: "Cruise price drop" }, body: drops.join("\n") }).catch(() => {});
   }
-  return { ok: !errors.length, message, drops };
+  return { ok: !problems.length, message, drops };
 }
 
 // Fires at each HH:MM in CHECK_TIMES, in the container's TZ.
@@ -80,7 +127,8 @@ function state() {
     return { ...c, cabins, sailings };
   });
   const lastCheck = db.prepare("SELECT * FROM checks ORDER BY id DESC LIMIT 1").get() || null;
-  return { cruises, cabinLabels: CABINS, sources: Object.fromEntries(Object.entries(SOURCES).map(([k, v]) => [k, v.label])), checkTimes: CHECK_TIMES, lastCheck, checking: !!running };
+  const sourceStatus = Object.fromEntries(db.prepare("SELECT * FROM source_status").all().map((r) => [r.source, r]));
+  return { cruises, sourceStatus, cabinLabels: CABINS, sources: Object.fromEntries(Object.entries(SOURCES).map(([k, v]) => [k, v.label])), checkTimes: CHECK_TIMES, lastCheck, checking: !!running };
 }
 
 function saveCruise(b) {
