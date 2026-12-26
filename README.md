@@ -12,6 +12,23 @@ Needs Docker. Copy this folder to the server, then:
 
 Open `http://<server-name>:8787`. Price history is kept in `./data`.
 
+### Updating itself from GitHub
+
+Run this once on the server, from this folder:
+
+    ./scripts/install-auto-update.sh
+
+From then on the server checks GitHub every 15 minutes. When `main` has something new it pulls it,
+rebuilds and restarts; when nothing has changed it does nothing. What happened is written to
+`auto-update.log` in this folder.
+
+- If a new version fails to build, the version already running keeps running and the next check
+  tries again.
+- If files in this folder have been edited on the server, it stops and says so in the log rather
+  than overwrite them.
+- Anything merged to `main` goes live on its own, so only merge what should be running.
+- To turn it off: `./scripts/install-auto-update.sh remove`.
+
 Settings are in `docker-compose.yml`: the two check times (`CHECK_TIMES`, in the `TZ` timezone),
 and an optional `NTFY_URL` that gets a message whenever a tracked price drops.
 
