@@ -3,6 +3,9 @@ import { readFile } from "node:fs/promises";
 import { db, tx } from "./db.js";
 import { CABINS, searchCruises } from "./retailers/celebrity.js";
 import { SOURCES } from "./sources.js";
+import { LINES } from "./retailers/lines.js";
+
+const LINE_SOURCES = Object.values(LINES).map((l) => l.source);
 
 const PORT = Number(process.env.PORT || 8787);
 import { refresh as refreshFinder, refreshIfDue, finderState } from "./finder.js";
@@ -16,7 +19,7 @@ export function runCheck() {
   return running;
 }
 
-// A retailer's price further than this from Celebrity's own price for the same cabin is treated as a
+// A retailer's price further than this from the cruise line's own price for the same cabin is treated as a
 // misread page, not a bargain: it is left out of the history and named in the check's message.
 const SANE_LOW = 0.5, SANE_HIGH = 2;
 
@@ -27,7 +30,7 @@ async function doCheck() {
   const health = Object.fromEntries(Object.keys(SOURCES).map((k) => [k, { ran: false, error: null }]));
   let recorded = 0;
 
-  // Writes one retailer's answer for one cruise. `baseline` is Celebrity's prices at this same check.
+  // Writes one retailer's answer for one cruise. `baseline` is the cruise line's own prices at this same check.
   const record = (source, c, sailings, cabins, live, baseline) => {
     const byDate = new Map(live.map((s) => [s.date, s]));
     for (const s of sailings) {
@@ -36,7 +39,7 @@ async function doCheck() {
         const p = found?.prices?.[cabin];
         const ref = baseline?.get(s.sail_date)?.prices?.[cabin]?.amount;
         if (p && ref && (p.amount < ref * SANE_LOW || p.amount > ref * SANE_HIGH)) {
-          doubts.push(`${SOURCES[source].label} showed ${p.amount} for ${c.name} ${s.sail_date} ${CABINS[cabin]} against Celebrity's ${ref}; not recorded`);
+          doubts.push(`${SOURCES[source].label} showed ${p.amount} for ${c.name} ${s.sail_date} ${CABINS[cabin]} against ${(LINES[c.line] ?? LINES.C).label}'s ${ref}; not recorded`);
           continue;
         }
         const last = db.prepare(
@@ -61,25 +64,26 @@ async function doCheck() {
     if (!cabins.length || !sailings.length) continue;
     const asInput = (rows) => rows.map((s) => ({ date: s.sail_date, code: s.itin_code }));
 
-    // Celebrity first: its answer carries the itinerary codes the other retailers are looked up by.
+    // The cruise line first: its answer carries the itinerary codes the other retailers are looked up by.
+    const own = (LINES[c.line] ?? LINES.C).source;
     let baseline = null;
-    health.celebrity.ran = true;
+    health[own].ran = true;
     try {
-      const live = await SOURCES.celebrity.fetch(c, asInput(sailings));
+      const live = await SOURCES[own].fetch(c, asInput(sailings));
       baseline = new Map(live.map((s) => [s.date, s]));
       for (const s of sailings) {
         const code = baseline.get(s.sail_date)?.code;
         if (code && code !== s.itin_code) db.prepare("UPDATE sailings SET itin_code = ? WHERE id = ?").run(code, s.id);
       }
       sailings = db.prepare("SELECT * FROM sailings WHERE cruise_id = ?").all(c.id);
-      record("celebrity", c, sailings, cabins, live, null);
-    } catch (e) { fail("celebrity", c, e); }
+      record(own, c, sailings, cabins, live, null);
+    } catch (e) { fail(own, c, e); }
 
     // The rest at the same time (they are different websites), each at its own unhurried pace.
     // A sailing whose code is not known yet is left for the next check, not recorded as "no price".
     const known = sailings.filter((s) => s.itin_code);
     if (!known.length) continue;
-    await Promise.all(Object.entries(SOURCES).filter(([k]) => k !== "celebrity").map(async ([source, src]) => {
+    await Promise.all(Object.entries(SOURCES).filter(([k]) => !LINE_SOURCES.includes(k)).map(async ([source, src]) => {
       health[source].ran = true;
       try { record(source, c, known, cabins, await src.fetch(c, asInput(known)), baseline); }
       catch (e) { fail(source, c, e); }
@@ -131,19 +135,20 @@ function state() {
   });
   const lastCheck = db.prepare("SELECT * FROM checks ORDER BY id DESC LIMIT 1").get() || null;
   const sourceStatus = Object.fromEntries(db.prepare("SELECT * FROM source_status").all().map((r) => [r.source, r]));
-  return { cruises, sourceStatus, cabinLabels: CABINS, sources: Object.fromEntries(Object.entries(SOURCES).map(([k, v]) => [k, v.label])), checkTimes: CHECK_TIMES, lastCheck, checking: !!running };
+  return { cruises, sourceStatus, lines: Object.fromEntries(Object.entries(LINES).map(([k, l]) => [k, { label: l.label, cabins: l.cabins }])), cabinLabels: CABINS, sources: Object.fromEntries(Object.entries(SOURCES).map(([k, v]) => [k, v.label])), checkTimes: CHECK_TIMES, lastCheck, checking: !!running };
 }
 
 function saveCruise(b) {
   if (!b.packageCode || !b.name || !/^[A-Z0-9]{2,4}$/.test(b.shipCode || "")) throw new Error("That cruise is missing its details; search for it again");
   const dates = [...new Set(b.dates || [])].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
-  const cabins = [...new Set(b.cabins || [])].filter((c) => c in CABINS);
+  const line = b.line in LINES ? b.line : "C";
+  const cabins = [...new Set(b.cabins || [])].filter((c) => LINES[line].cabins.includes(c));
   if (!dates.length) throw new Error("Pick at least one sailing date");
   if (!cabins.length) throw new Error("Pick at least one cabin type");
   tx(() => {
-    db.prepare(`INSERT INTO cruises (package_code, name, ship, ship_code, nights, port) VALUES (?,?,?,?,?,?)
+    db.prepare(`INSERT INTO cruises (package_code, name, ship, ship_code, nights, port, line) VALUES (?,?,?,?,?,?,?)
       ON CONFLICT(package_code) DO UPDATE SET name=excluded.name, ship=excluded.ship, ship_code=excluded.ship_code, nights=excluded.nights, port=excluded.port`)
-      .run(b.packageCode, b.name, b.ship ?? null, b.shipCode, b.nights ?? null, b.port ?? null);
+      .run(b.packageCode, b.name, b.ship ?? null, b.shipCode, b.nights ?? null, b.port ?? null, line);
     const { id } = db.prepare("SELECT id FROM cruises WHERE package_code = ?").get(b.packageCode);
     // Dates and cabins are replaced with what was sent; history for kept dates survives.
     const keep = dates.map(() => "?").join(",");
@@ -158,8 +163,8 @@ function saveCruise(b) {
 function trackSailing(b) {
   if (!b.packageCode || !b.name || !/^[A-Z0-9]{2,4}$/.test(b.shipCode || "") || !/^\d{4}-\d{2}-\d{2}$/.test(b.date || "")) throw new Error("That sailing is missing its details; refresh the search and try again");
   tx(() => {
-    db.prepare("INSERT OR IGNORE INTO cruises (package_code, name, ship, ship_code, nights, port) VALUES (?,?,?,?,?,?)")
-      .run(b.packageCode, b.name, b.ship ?? null, b.shipCode, b.nights ?? null, b.port ?? null);
+    db.prepare("INSERT OR IGNORE INTO cruises (package_code, name, ship, ship_code, nights, port, line) VALUES (?,?,?,?,?,?,?)")
+      .run(b.packageCode, b.name, b.ship ?? null, b.shipCode, b.nights ?? null, b.port ?? null, b.line in LINES ? b.line : "C");
     const { id } = db.prepare("SELECT id FROM cruises WHERE package_code = ?").get(b.packageCode);
     db.prepare("INSERT OR IGNORE INTO sailings (cruise_id, sail_date) VALUES (?,?)").run(id, b.date);
     if (!db.prepare("SELECT 1 FROM cruise_cabins WHERE cruise_id = ?").get(id))
@@ -205,6 +210,7 @@ createServer(async (req, res) => {
         from: url.searchParams.get("from") || "",
         to: url.searchParams.get("to") || "",
         id: url.searchParams.get("id") || "",
+        line: url.searchParams.get("line") === "R" ? "R" : "C",
       }));
     }
     if (req.method === "POST" && p === "/api/cruises") {

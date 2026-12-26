@@ -8,14 +8,16 @@ const MONTHS = ["january", "february", "march", "april", "may", "june", "july", 
 
 export const planetDate = (iso) => { const [y, m, d] = iso.split("-"); return `${d}-${MONTHS[Number(m) - 1]}-${y}`; };
 
-let sitemap = { at: 0, urls: [] };
-async function sailingUrls() {
+const LIST = { C: ["cyc", "celebrity-cruises"], R: ["rlc", "royal-caribbean-cruises"] }; // sitemap name, folder
+const sitemaps = {};
+async function sailingUrls(line) {
+  let sitemap = sitemaps[line] ?? { at: 0, urls: [] };
   if (Date.now() - sitemap.at > 6 * 3600_000) {
-    const page = await getPage(`${BASE}/en/sitemap-products-cyc.xml`);
+    const page = await getPage(`${BASE}/en/sitemap-products-${LIST[line][0]}.xml`);
     if (page.status !== 200) throw new Error(`sitemap answered ${page.status}`);
     const urls = [...page.text.matchAll(/<loc>([^<]+\/\d+)<\/loc>/g)].map((m) => m[1].trim());
-    if (!urls.length) throw new Error("list of Celebrity sailings came back empty");
-    sitemap = { at: Date.now(), urls };
+    if (!urls.length) throw new Error("list of sailings came back empty");
+    sitemap = sitemaps[line] = { at: Date.now(), urls };
   }
   return sitemap.urls;
 }
@@ -36,10 +38,12 @@ export function parsePlanet(html, nights) {
 }
 
 export async function fetchPlanet(cruise, sailings) {
-  const all = await sailingUrls();
+  const line = cruise.line || "C";
+  if (!LIST[line]) return [];
+  const all = await sailingUrls(line);
   const out = [];
   for (const s of sailings) {
-    const prefix = `${BASE}/en/celebrity-cruises/${slug(cruise.ship)}/${planetDate(s.date)}/`;
+    const prefix = `${BASE}/en/${LIST[line][1]}/${slug(cruise.ship)}/${planetDate(s.date)}/`;
     for (const url of all.filter((u) => u.startsWith(prefix))) {
       await sleep(1000);
       const page = await getPage(url);
