@@ -1,4 +1,5 @@
 FROM node:22-slim
+LABEL app=cruisetracker
 WORKDIR /app
 COPY package.json *.js ./
 COPY retailers ./retailers
