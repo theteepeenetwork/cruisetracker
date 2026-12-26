@@ -166,7 +166,7 @@ function draw() {
         <div class="muted">${esc(s.ship)} · ${esc(data.lines[s.line].label)} · from ${esc(s.port)}${s.region && !s.port.includes(s.region) ? ", " + esc(s.region) : ""}</div></div>
       <div class="prices">${Object.keys(CABINS).map((c) => `<span>${CABINS[c]}</span>`).join("")}${Object.keys(CABINS).map((c) => s.prices[c] ? `<b class="${c === best ? "pick" : ""}">${money(s.prices[c])}</b>` : '<b class="muted" title="Not on sale">–</b>').join("")}</div>
       <div class="acts"><a href="${esc(s.url)}" target="_blank" rel="noopener">See it at ${esc(data.lines[s.line].label)}</a>
-        ${s.line === "C" ? `<button class="quiet" data-track='${esc(JSON.stringify({ packageCode: s.cruiseId, name: s.name, ship: s.ship, shipCode: s.shipCode, nights: s.nights, port: s.port, date: s.date }))}' ${tracked ? "disabled" : ""}>${tracked ? "Tracking ✓" : "Track this price"}</button>` : ""}
+        ${`<button class="quiet" data-track='${esc(JSON.stringify({ line: s.line, packageCode: s.cruiseId, name: s.name, ship: s.ship, shipCode: s.shipCode, nights: s.nights, port: s.port, date: s.date }))}' ${tracked ? "disabled" : ""}>${tracked ? "Tracking ✓" : "Track this price"}</button>`}
         <span class="muted">${money(priceOf(s, cabin) / s.nights)} a night</span></div>
     </div>`;
   }).join("") || (data.sailings.length ? '<p class="muted">Nothing matches. Loosen a filter or tick more holidays.</p>' : "");

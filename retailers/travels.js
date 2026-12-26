@@ -1,5 +1,5 @@
 // Bolsover Cruise Club and Seascanner run the same shop software. A sailing's page is addressed by
-// Celebrity's own itinerary code and sail date, so there is nothing to search for and no way to land
+// the cruise line's own itinerary code and sail date, so there is nothing to search for and no way to land
 // on a different cruise: a sailing they do not sell redirects away instead.
 import { getPage, slug, sleep, cabinOf, gbp } from "./http.js";
 
@@ -17,9 +17,9 @@ export function parseTravels(html, productCode) {
 export const travelsSource = (base) => async function fetchTravels(cruise, sailings) {
   const out = [];
   for (const s of sailings) {
-    if (!s.code) continue; // Celebrity's itinerary code is not known yet
+    if (!s.code) continue; // the itinerary code is not known yet
     const productCode = `${s.code}_${s.date.replaceAll("-", "")}`;
-    const url = `${base}/travels/celebrity-cruises-${slug(cruise.ship)}-cruise-${cruise.nights}-nights-${s.code}?productCode=${productCode}&type=DynamicPackage`;
+    const url = `${base}/travels/${cruise.line === "R" ? "royal-caribbean" : "celebrity-cruises"}-${slug(cruise.ship)}-cruise-${cruise.nights}-nights-${s.code}?productCode=${productCode}&type=DynamicPackage`;
     await sleep(1000);
     const page = await getPage(url);
     if (page.status >= 300 && page.status < 400 || page.status === 404) continue; // not sold here

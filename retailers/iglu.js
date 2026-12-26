@@ -27,13 +27,16 @@ export function dateSlug(iso) {
 }
 export const shipSlug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-let sitemap = { at: 0, urls: [] };
-async function sailingUrls() {
+const LIST = { C: "cyc", R: "rlc" }; // Iglu's own short names for the two cruise lines
+const sitemaps = {};
+async function sailingUrls(line) {
+  let sitemap = sitemaps[line] ?? { at: 0, urls: [] };
+  if (!LIST[line]) return [];
   if (Date.now() - sitemap.at > 6 * 3600_000) {
-    const xml = await get(`${BASE}/sitemap-products-cyc.xml`);
+    const xml = await get(`${BASE}/sitemap-products-${LIST[line]}.xml`);
     const urls = [...xml.matchAll(/<loc>([^<]+_c\d+)<\/loc>/g)].map((m) => m[1]);
-    if (!urls.length) throw new Error("Iglu's list of Celebrity sailings came back empty");
-    sitemap = { at: Date.now(), urls };
+    if (!urls.length) throw new Error("Iglu's list of sailings came back empty");
+    sitemap = sitemaps[line] = { at: Date.now(), urls };
   }
   return sitemap.urls;
 }
@@ -58,7 +61,7 @@ export function parsePage(html, nights) {
 
 export async function fetchIglu(cruise, sailings) {
   const dates = sailings.map((s) => s.date);
-  const all = await sailingUrls();
+  const all = await sailingUrls(cruise.line || "C");
   const out = [];
   for (const date of dates) {
     const prefix = `${BASE}/${shipSlug(cruise.ship)}/${dateSlug(date)}_c`;

@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS checks (
 // Added after the first release. Each step is additive and safe to run on every start.
 if (!db.prepare("PRAGMA table_info(sailings)").all().some((c) => c.name === "itin_code"))
   db.exec("ALTER TABLE sailings ADD COLUMN itin_code TEXT");
+if (!db.prepare("PRAGMA table_info(cruises)").all().some((c) => c.name === "line"))
+  db.exec("ALTER TABLE cruises ADD COLUMN line TEXT NOT NULL DEFAULT 'C'"); // C Celebrity, R Royal Caribbean
 db.exec(`
 CREATE TABLE IF NOT EXISTS lookups (
   source TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,

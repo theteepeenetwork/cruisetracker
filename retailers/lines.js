@@ -3,8 +3,8 @@
 import { sleep } from "./http.js";
 
 export const LINES = {
-  R: { label: "Royal Caribbean", endpoint: "https://www.royalcaribbean.com/cruises/graph", site: "https://www.royalcaribbean.com/gbr/en/cruises" },
-  C: { label: "Celebrity", endpoint: "https://www.celebritycruises.com/cruises/graph", site: "https://www.celebritycruises.com/gb/cruises" },
+  R: { label: "Royal Caribbean", source: "royal", cabins: ["INTERIOR", "OUTSIDE", "BALCONY", "DELUXE"], endpoint: "https://www.royalcaribbean.com/cruises/graph", site: "https://www.royalcaribbean.com/gbr/en/cruises" },
+  C: { label: "Celebrity", source: "celebrity", cabins: ["INTERIOR", "OUTSIDE", "BALCONY", "CONCIERGE", "AQUA", "DELUXE"], endpoint: "https://www.celebritycruises.com/cruises/graph", site: "https://www.celebritycruises.com/gb/cruises" },
 };
 const COUNTRY = process.env.COUNTRY || "GBR";
 const CURRENCY = process.env.CURRENCY || "GBP";
