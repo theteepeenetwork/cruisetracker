@@ -5,6 +5,7 @@ import { CABINS, searchCruises } from "./retailers/celebrity.js";
 import { SOURCES } from "./sources.js";
 
 const PORT = Number(process.env.PORT || 8787);
+import { refresh as refreshFinder, refreshIfDue, finderState } from "./finder.js";
 const CHECK_TIMES = (process.env.CHECK_TIMES || "07:00,19:00").split(",").map((s) => s.trim());
 const NTFY_URL = process.env.NTFY_URL || ""; // optional: e.g. https://ntfy.sh/my-topic
 
@@ -110,8 +111,10 @@ setInterval(() => {
   if (CHECK_TIMES.includes(hhmm) && key !== lastFired) {
     lastFired = key;
     runCheck().then((r) => console.log(new Date().toISOString(), "scheduled check:", r.message));
+    if (hhmm === CHECK_TIMES[0]) refreshIfDue({ daily: true }); // holiday search: once a day, council dates monthly
   }
 }, 20_000);
+setTimeout(() => refreshIfDue(), 5000); // fill the holiday search on first start, or after a long time switched off
 
 // ---------- state for the page ----------
 function state() {
@@ -151,6 +154,20 @@ function saveCruise(b) {
   });
 }
 
+/** Start tracking one sailing found in the holiday search, without disturbing dates already tracked. */
+function trackSailing(b) {
+  if (!b.packageCode || !b.name || !/^[A-Z0-9]{2,4}$/.test(b.shipCode || "") || !/^\d{4}-\d{2}-\d{2}$/.test(b.date || "")) throw new Error("That sailing is missing its details; refresh the search and try again");
+  tx(() => {
+    db.prepare("INSERT OR IGNORE INTO cruises (package_code, name, ship, ship_code, nights, port) VALUES (?,?,?,?,?,?)")
+      .run(b.packageCode, b.name, b.ship ?? null, b.shipCode, b.nights ?? null, b.port ?? null);
+    const { id } = db.prepare("SELECT id FROM cruises WHERE package_code = ?").get(b.packageCode);
+    db.prepare("INSERT OR IGNORE INTO sailings (cruise_id, sail_date) VALUES (?,?)").run(id, b.date);
+    if (!db.prepare("SELECT 1 FROM cruise_cabins WHERE cruise_id = ?").get(id))
+      for (const c of ["INTERIOR", "OUTSIDE", "BALCONY"]) db.prepare("INSERT INTO cruise_cabins (cruise_id, cabin) VALUES (?,?)").run(id, c);
+  });
+}
+const trackedKeys = () => db.prepare("SELECT c.package_code AS code, s.sail_date AS date FROM sailings s JOIN cruises c ON c.id = s.cruise_id").all().map((r) => `${r.code}|${r.date}`);
+
 // ---------- http ----------
 const json = (res, code, body) => {
   res.writeHead(code, { "content-type": "application/json" });
@@ -169,6 +186,17 @@ createServer(async (req, res) => {
     if (req.method === "GET" && p === "/") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       return res.end(await readFile(new URL("./public/index.html", import.meta.url)));
+    }
+    if (req.method === "GET" && p === "/holidays") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      return res.end(await readFile(new URL("./public/holidays.html", import.meta.url)));
+    }
+    if (req.method === "GET" && p === "/api/holidays") return json(res, 200, { ...finderState(), tracked: trackedKeys() });
+    if (req.method === "POST" && p === "/api/holidays/refresh") { refreshFinder({ withHolidays: true }); return json(res, 200, { ok: true }); }
+    if (req.method === "POST" && p === "/api/track") {
+      trackSailing(await readBody(req));
+      runCheck();
+      return json(res, 200, { ok: true });
     }
     if (req.method === "GET" && p === "/api/state") return json(res, 200, state());
     if (req.method === "GET" && p === "/api/search") {

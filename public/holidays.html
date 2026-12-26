@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>School holiday cruises</title>
+<style>
+  :root { --bg:#f4f6f8; --card:#fff; --ink:#16212c; --muted:#5d6b79; --line:#dde3e9; --accent:#0b4f8a; --down:#0a7a3d; --up:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#10161c; --card:#1a232c; --ink:#e8eef4; --muted:#9aa8b6; --line:#2c3945; --accent:#6db3ef; --down:#5bd08c; --up:#ff8a80; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:1100px; margin:0 auto; padding:20px 16px 60px; }
+  h1 { font-size:1.5rem; margin:0; } h2 { font-size:1.05rem; margin:0 0 8px; }
+  a { color:var(--accent); }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; margin-bottom:16px; }
+  .muted { color:var(--muted); font-size:.9rem; } .err { color:var(--up); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  button { font:inherit; padding:8px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
+  @media (prefers-color-scheme: dark) { button { color:#0b1520; } }
+  button.quiet { background:transparent; color:var(--accent); }
+  button:disabled { opacity:.55; cursor:default; }
+  input, select { font:inherit; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); max-width:100%; }
+  input[type=number] { width:5.5rem; }
+  .row { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:end; }
+  label.f { display:flex; flex-direction:column; gap:4px; font-size:.85rem; color:var(--muted); }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chips label { border:1px solid var(--line); border-radius:10px; padding:6px 12px; cursor:pointer; font-size:.92rem; line-height:1.3; }
+  .chips label small { display:block; color:var(--muted); }
+  .chips label:has(input:checked) { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 15%, transparent); }
+  .chips label:has(input:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
+  .chips input { position:absolute; opacity:0; pointer-events:none; }
+  .chips label.off { opacity:.6; cursor:default; }
+  .res { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:6px 18px; padding:12px 0; border-top:1px solid var(--line); }
+  .res h3 { margin:0; font-size:1rem; }
+  .when { font-weight:600; }
+  .tag { display:inline-block; font-size:.78rem; border:1px solid var(--line); border-radius:999px; padding:1px 8px; margin-left:6px; color:var(--muted); font-weight:400; white-space:nowrap; }
+  .prices { display:grid; grid-template-columns:repeat(4, auto); gap:2px 14px; align-content:start; text-align:right; }
+  .prices span { font-size:.78rem; color:var(--muted); }
+  .prices b { font-size:1rem; } .prices .pick { color:var(--down); font-size:1.15rem; }
+  .acts { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; font-size:.92rem; }
+  .acts button { padding:4px 10px; font-size:.9rem; }
+  @media (max-width:640px) { .res { grid-template-columns:1fr; } .prices { text-align:left; justify-content:start; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>School holiday cruises</h1><div class="muted" id="status" aria-live="polite">Loading…</div></div>
+    <div class="row"><a href="/" style="padding:8px 4px">Price tracker</a><button id="refresh" class="quiet">Refresh now</button></div>
+  </header>
+
+  <section class="card">
+    <h2>Which holidays?</h2>
+    <div class="chips" id="holidays"></div>
+    <p class="muted" style="margin:10px 0 0">A cruise is listed when it leaves on or after the first day off and is back by the last day off. Tick none to search them all.</p>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <label class="f">Cruise line<select id="line"><option value="">Both</option></select></label>
+      <label class="f">Sailing from<select id="port"></select></label>
+      <label class="f">Nights, from<input id="minN" type="number" min="1" inputmode="numeric"></label>
+      <label class="f">to<input id="maxN" type="number" min="1" inputmode="numeric"></label>
+      <label class="f">Cabin<select id="cabin"><option value="">Cheapest of any</option><option value="INTERIOR">Inside</option><option value="OUTSIDE">Ocean view</option><option value="BALCONY">Balcony</option><option value="DELUXE">Suite</option></select></label>
+      <label class="f">Most per person (£)<input id="maxP" type="number" min="0" step="50" inputmode="numeric"></label>
+      <label class="f">Ship, place or cruise name<input id="q" type="search" placeholder="e.g. Norway, Apex"></label>
+      <label class="f">Order by<select id="sort"><option value="price">Price, lowest first</option><option value="ppn">Price per night</option><option value="date">Date</option><option value="nights">Length</option></select></label>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="muted" id="count" aria-live="polite"></div>
+    <div id="results"></div>
+    <p style="margin:12px 0 0"><button id="more" class="quiet" hidden>Show more</button></p>
+  </section>
+  <p class="muted">Prices are the cruise line's own lowest price per person, two sharing, cruise only, in pounds. Flights are not included. Schools can set different dates, and teacher training days are not listed, so check with your school before booking.</p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const day = (iso, opts) => new Date(iso + "T12:00:00").toLocaleDateString("en-GB", opts);
+const short = (iso) => day(iso, { weekday: "short", day: "numeric", month: "short" });
+const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.toLocaleDateString("en-CA"); };
+const money = (n) => "£" + Math.round(n).toLocaleString("en-GB");
+const ago = (iso) => iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "never";
+const CABINS = { INTERIOR: "Inside", OUTSIDE: "Ocean view", BALCONY: "Balcony", DELUXE: "Suite" };
+const UK = /southampton|dover|liverpool|newcastle|tilbury|portsmouth|harwich|greenock|glasgow|edinburgh|leith|rosyth|belfast|bristol|hull|tyne/i;
+
+let data = null, shown = 60;
+const saved = JSON.parse(localStorage.getItem("holidaySearch") || "{}");
+const picked = new Set(saved.holidays || []);
+
+async function load() {
+  const r = await fetch("/api/holidays");
+  data = await r.json();
+  data.tracked = new Set(data.tracked);
+  drawStatus(); drawHolidays(); drawFilters(); draw();
+  if (data.refreshing) setTimeout(load, 5000);
+  $("refresh").disabled = data.refreshing;
+  $("refresh").textContent = data.refreshing ? "Refreshing…" : "Refresh now";
+}
+
+function drawStatus() {
+  const hs = data.holidayStatus, parts = [];
+  parts.push(`Holiday dates from <a href="${esc(data.holidaysUrl)}" target="_blank" rel="noopener">Durham County Council</a>, last read ${esc(ago(hs.checkedAt))} and re-read on the 1st of each month.`);
+  if (hs.changes?.length && hs.changedAt) parts.push(`Latest change (${esc(day(hs.changedAt.slice(0, 10), { day: "numeric", month: "short", year: "numeric" }))}): ${esc(hs.changes.join(", "))}.`);
+  if (hs.error) parts.push(`<span class="err">The council's page could not be read: ${esc(hs.error)}. Showing the dates saved earlier.</span>`);
+  for (const l of Object.values(data.lines)) {
+    parts.push(l.error ? `<span class="err">${esc(l.label)} could not be read: ${esc(l.error)}.${l.checkedAt ? " Showing prices from " + esc(ago(l.checkedAt)) + "." : ""}</span>`
+      : `${esc(l.label)}: ${l.checkedAt ? `${l.count} sailings, prices from ${esc(ago(l.checkedAt))}.` : "not read yet."}`);
+  }
+  $("status").innerHTML = parts.join(" ");
+}
+
+function drawHolidays() {
+  const counts = {};
+  for (const s of data.sailings) counts[s.holiday] = (counts[s.holiday] || 0) + 1;
+  $("holidays").innerHTML = data.holidays.map((h) => h.first
+    ? `<label><input type="checkbox" value="${esc(h.name)}" ${picked.has(h.name) ? "checked" : ""}>${esc(h.name)}<small>${esc(short(h.first))} to ${esc(short(h.last))} · ${counts[h.name] === 1 ? "1 sailing" : (counts[h.name] || 0) + " sailings"}</small></label>`
+    : `<label class="off">${esc(h.name)}<small>Starts after ${esc(short(h.closes))}; return date not published yet</small></label>`).join("") || '<span class="muted">No holiday dates yet.</span>';
+}
+
+function drawFilters() {
+  const keep = (el, html) => { const v = el.value || saved[el.id] || ""; el.innerHTML = html; el.value = v; if (el.value !== v) el.value = ""; };
+  keep($("line"), '<option value="">Both</option>' + Object.entries(data.lines).map(([k, l]) => `<option value="${k}">${esc(l.label)}</option>`).join(""));
+  const ports = {};
+  for (const s of data.sailings) ports[s.port] = (ports[s.port] || 0) + 1;
+  keep($("port"), '<option value="">Anywhere</option><option value="uk">Any UK port</option>' + Object.keys(ports).filter(Boolean).sort().map((p) => `<option value="${esc(p)}">${esc(p)} (${ports[p]})</option>`).join(""));
+  for (const id of ["minN", "maxN", "maxP", "q", "cabin", "sort"]) if (saved[id] && !$(id).value) $(id).value = saved[id];
+}
+
+const priceOf = (s, cabin) => cabin ? s.prices[cabin] : Math.min(...Object.values(s.prices));
+
+function matches() {
+  const f = Object.fromEntries(["line", "port", "minN", "maxN", "cabin", "maxP", "q", "sort"].map((id) => [id, $(id).value.trim()]));
+  localStorage.setItem("holidaySearch", JSON.stringify({ ...f, holidays: [...picked] }));
+  const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = data.sailings.filter((s) => {
+    if (picked.size && !picked.has(s.holiday)) return false;
+    if (f.line && s.line !== f.line) return false;
+    if (f.port === "uk" ? !UK.test(s.port) : f.port && s.port !== f.port) return false;
+    if (f.minN && s.nights < Number(f.minN)) return false;
+    if (f.maxN && s.nights > Number(f.maxN)) return false;
+    const p = priceOf(s, f.cabin);
+    if (!(p > 0) || !isFinite(p)) return false; // sold out, or that cabin type is not on sale
+    if (f.maxP && p > Number(f.maxP)) return false;
+    const hay = `${s.name} ${s.ship} ${s.port} ${s.region} ${s.destination}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+  const key = { price: (s) => priceOf(s, f.cabin), ppn: (s) => priceOf(s, f.cabin) / s.nights, date: (s) => s.date, nights: (s) => s.nights }[f.sort];
+  rows.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a.date.localeCompare(b.date) || priceOf(a, f.cabin) - priceOf(b, f.cabin)));
+  return { rows, cabin: f.cabin };
+}
+
+function draw() {
+  if (!data) return;
+  const { rows, cabin } = matches();
+  $("count").textContent = !data.sailings.length ? (data.refreshing ? "Reading the cruise lines for the first time. This takes a minute or two." : "No sailings have been read yet. Press Refresh now.")
+    : `${rows.length.toLocaleString("en-GB")} ${rows.length === 1 ? "sailing fits" : "sailings fit"}`;
+  $("results").innerHTML = rows.slice(0, shown).map((s) => {
+    const best = cabin || Object.entries(s.prices).sort((a, b) => a[1] - b[1])[0][0];
+    const tracked = data.tracked.has(`${s.cruiseId}|${s.date}`);
+    return `<div class="res">
+      <div><div class="when">${esc(short(s.date))} to ${esc(short(addDays(s.date, s.nights)))} ${s.date.slice(0, 4)} · ${s.nights} nights<span class="tag">${esc(s.holiday)}</span></div>
+        <h3>${esc(s.name)}</h3>
+        <div class="muted">${esc(s.ship)} · ${esc(data.lines[s.line].label)} · from ${esc(s.port)}${s.region && !s.port.includes(s.region) ? ", " + esc(s.region) : ""}</div></div>
+      <div class="prices">${Object.keys(CABINS).map((c) => `<span>${CABINS[c]}</span>`).join("")}${Object.keys(CABINS).map((c) => s.prices[c] ? `<b class="${c === best ? "pick" : ""}">${money(s.prices[c])}</b>` : '<b class="muted" title="Not on sale">–</b>').join("")}</div>
+      <div class="acts"><a href="${esc(s.url)}" target="_blank" rel="noopener">See it at ${esc(data.lines[s.line].label)}</a>
+        ${s.line === "C" ? `<button class="quiet" data-track='${esc(JSON.stringify({ packageCode: s.cruiseId, name: s.name, ship: s.ship, shipCode: s.shipCode, nights: s.nights, port: s.port, date: s.date }))}' ${tracked ? "disabled" : ""}>${tracked ? "Tracking ✓" : "Track this price"}</button>` : ""}
+        <span class="muted">${money(priceOf(s, cabin) / s.nights)} a night</span></div>
+    </div>`;
+  }).join("") || (data.sailings.length ? '<p class="muted">Nothing matches. Loosen a filter or tick more holidays.</p>' : "");
+  $("more").hidden = rows.length <= shown;
+  $("more").textContent = `Show more (${(rows.length - shown).toLocaleString("en-GB")} left)`;
+}
+
+$("holidays").addEventListener("change", (e) => { e.target.checked ? picked.add(e.target.value) : picked.delete(e.target.value); shown = 60; draw(); });
+for (const id of ["line", "port", "minN", "maxN", "cabin", "maxP", "q", "sort"]) $(id).addEventListener("input", () => { shown = 60; draw(); });
+$("more").addEventListener("click", () => { shown += 100; draw(); });
+$("refresh").addEventListener("click", async () => { $("refresh").disabled = true; await fetch("/api/holidays/refresh", { method: "POST" }); load(); });
+$("results").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-track]"); if (!b) return;
+  b.disabled = true;
+  const body = JSON.parse(b.dataset.track);
+  const r = await fetch("/api/track", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (r.ok) { data.tracked.add(`${body.packageCode}|${body.date}`); b.textContent = "Tracking ✓"; }
+  else { b.disabled = false; b.textContent = "Could not track, try again"; }
+});
+load().catch((e) => { $("status").innerHTML = `<span class="err">Could not load: ${esc(e.message)}</span>`; });
+</script>
+</body>
+</html>
