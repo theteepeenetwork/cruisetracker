@@ -47,6 +47,24 @@ successfully at the last check.
 **Price graphs** under each cruise open a graph per cabin type for every sailing date, with one
 line per retailer from the first check onwards. Hover or touch a graph to read a day's prices.
 
+## School holiday cruise search
+
+`/holidays` (linked from the top of the tracker) lists every Royal Caribbean and Celebrity sailing
+that fits inside a school holiday: it leaves on or after the first day off and is back by the last
+day off. Filter by holiday, cruise line, departure port (including "any UK port"), length, cabin
+type, price and name; order by price, price per night, date or length. A Celebrity sailing can be
+sent to the price tracker with one press.
+
+- **Holiday dates** come from Durham County Council's published table
+  (`https://www.durham.gov.uk/schoolholidays`). The page is re-read on the 1st of every month, so a
+  new school year, or a return date that was missing, appears on its own; the header says what
+  changed and when. Set `HOLIDAYS_URL` to use another council's page with the same kind of table.
+- **Sailings and prices** come from each cruise line's own site, refreshed once a day at the first
+  check time, or with "Refresh now".
+- If the council's page or a cruise line cannot be read, the last good copy stays on screen and the
+  header says so.
+- Schools can set their own dates and training days; the council's table is the recommended one.
+
 ## What the prices mean
 
 Every price is the lowest advertised **per person, two adults sharing, cruise only**, in pounds.

@@ -9,6 +9,8 @@ import { parseRolLive, isVoyage } from "../retailers/rol.js";
 import { parsePage as parseIglu, dateSlug, shipSlug } from "../retailers/iglu.js";
 import { parsePlanet, planetDate } from "../retailers/planet.js";
 import { cabinOf, slug } from "../retailers/http.js";
+import { parseHolidays, parseDate, fits } from "../holidays.js";
+import { rowsFrom } from "../retailers/lines.js";
 
 const fx = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 const amounts = (prices) => Object.fromEntries(Object.entries(prices).map(([k, v]) => [k, v.amount]));
@@ -67,4 +69,37 @@ test("names", () => {
   assert.equal(cabinOf("Oceanview stateroom"), "OUTSIDE");
   assert.equal(cabinOf("Inside stateroom"), "INTERIOR");
   assert.equal(cabinOf("Mystery Class"), null);
+});
+
+test("school holidays: read from the council's tables, first and last days off worked out", () => {
+  const list = parseHolidays(fx("durham-holidays.html"));
+  const by = Object.fromEntries(list.map((h) => [h.name, h]));
+  assert.equal(list.length, 15);
+  assert.deepEqual(by["Easter 2027"], { name: "Easter 2027", closes: "2027-03-25", reopens: "2027-04-12", first: "2027-03-26", last: "2027-04-11" });
+  // Listed twice (once with no return date): the complete row is the one kept.
+  assert.equal(by["Summer 2027"].reopens, "2027-09-01");
+  // Return date not published yet: kept, but nothing can be matched to it.
+  assert.deepEqual(by["Summer 2028"], { name: "Summer 2028", closes: "2028-07-20", reopens: null, first: null, last: null });
+  assert.equal(parseDate("Monday 22 February\u00a02027"), "2027-02-22");
+  assert.equal(parseDate("Monday 31 February 2027"), null);
+  assert.throws(() => parseHolidays("<tr><td>Easter</td><td>Friday 9 April 2027</td><td>Monday 5 April 2027</td></tr>"), /do not make sense/);
+});
+
+test("a cruise fits a holiday only if it leaves and returns inside it", () => {
+  const half = { first: "2027-10-23", last: "2027-10-31" };
+  assert.equal(fits(half, "2027-10-23", 7), true);
+  assert.equal(fits(half, "2027-10-23", 8), true); // back on the last day off
+  assert.equal(fits(half, "2027-10-23", 9), false); // back on the day school reopens
+  assert.equal(fits(half, "2027-10-22", 7), false); // leaves on a school day
+  assert.equal(fits({ first: null, last: null }, "2027-10-23", 7), false);
+});
+
+test("cruise line results: one row per sailing, unpriced cabins left out", () => {
+  const rows = rowsFrom("R", [{ id: "X1", masterSailing: { itinerary: { name: "Fjords", totalNights: 7, ship: { name: "Anthem", code: "AN" }, departurePort: { name: "Southampton", region: "England" }, destination: { name: "Europe" } } },
+    sailings: [{ id: "AN07_2027-07-24", sailDate: "2027-07-24", stateroomClassPricing: [
+      { price: { value: 899, currency: { code: "GBP" } }, stateroomClass: { id: "INTERIOR" } },
+      { price: null, stateroomClass: { id: "BALCONY" } }] }] }]);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].prices, { INTERIOR: 899 });
+  assert.match(rows[0].url, /royalcaribbean\.com.*ship:AN%7CstartDate:2027-07-24~2027-07-24/);
 });
